@@ -26,8 +26,8 @@ RSpec.describe Gravis::DispatchJob do
     SolidQueue::ClaimedExecution.create!(job: job, process: process)
   end
 
-  def worker(id: "arn:task/one", started_at: 1.minute.ago, queue: "gravis-vcpu-2-mem-8")
-    { id: id, started_at: started_at, queue: queue }
+  def worker(id: "arn:task/one", started_at: 1.minute.ago, queue: "gravis-vcpu-2-mem-8", stale: false)
+    { id: id, started_at: started_at, queue: queue, stale: stale }
   end
 
   context "when the executor is not configured (dev/test, unwired deploys)" do
@@ -174,6 +174,39 @@ RSpec.describe Gravis::DispatchJob do
 
         described_class.perform_now
         expect(executor).to have_received(:stop).with("arn:task/one", reason: /idle for 60s/)
+      end
+    end
+
+    describe "stopping workers left on an old deploy" do
+      it "stops an idle stale worker at once, without waiting out the grace period" do
+        allow(executor).to receive(:running).and_return([ worker(started_at: 1.minute.ago, stale: true) ])
+
+        described_class.perform_now
+        expect(executor).to have_received(:stop).with("arn:task/one", reason: /older task definition/)
+      end
+
+      it "lets a stale worker finish its in-flight job" do
+        claim(enqueue_gravis)
+        allow(executor).to receive(:running).and_return([ worker(stale: true) ])
+
+        described_class.perform_now
+        expect(executor).not_to have_received(:stop)
+      end
+
+      it "replaces a stale worker that waiting work would otherwise land on" do
+        enqueue_gravis(queue: "gravis-vcpu-2-mem-8")
+        allow(executor).to receive(:running).and_return([ worker(stale: true) ])
+
+        described_class.perform_now
+        expect(executor).to have_received(:stop).with("arn:task/one", reason: /older task definition/)
+        expect(executor).to have_received(:launch).once.with(cpu: 2, memory: 8, queue: "gravis-vcpu-2-mem-8")
+      end
+
+      it "leaves current workers alone" do
+        allow(executor).to receive(:running).and_return([ worker(started_at: 1.minute.ago) ])
+
+        described_class.perform_now
+        expect(executor).not_to have_received(:stop)
       end
     end
 

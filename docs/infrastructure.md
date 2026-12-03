@@ -72,6 +72,13 @@ resource "aws_iam_role_policy" "gravis_dispatch" {
         Condition = { ArnEquals = { "ecs:cluster" = var.cluster_arn } }
       },
       {
+        # Read-only; lets dispatch stop workers left on an older deploy.
+        # DescribeTaskDefinition has no resource-level scoping.
+        Effect   = "Allow"
+        Action   = ["ecs:DescribeTaskDefinition"]
+        Resource = "*"
+      },
+      {
         # Launching a task hands it these roles — AWS requires explicit permission.
         # Forgetting this is the classic first-launch AccessDeniedException.
         Effect   = "Allow"
@@ -108,7 +115,8 @@ gravisTaskDef.addContainer("app", {
   logging: sameLoggingAsWorker,
 });
 
-// dispatch IAM (RunTask on this family + StopTask/Describe/List/Tag in cluster + PassRole
+// dispatch IAM (RunTask on this family + StopTask/Describe/List/Tag in cluster +
+// DescribeTaskDefinition + PassRole
 // on the two roles), then hand the target to the gem:
 workerService.taskDefinition.defaultContainer!.addEnvironment("GRAVIS_TARGET",
   JSON.stringify({

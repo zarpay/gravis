@@ -47,6 +47,7 @@ module Gravis
       prune_finished_ticks
       workers = executor.running
       workers -= stop_overaged(workers)
+      workers -= stop_stale(workers)
       launched = launch_deltas(workers)
       stopped = stop_idle(workers)
 
@@ -155,6 +156,14 @@ module Gravis
         SolidQueue::Job.where(queue_name: queue)
       else
         SolidQueue::Job.where("queue_name #{GRAVIS_QUEUE_SQL}")
+      end
+    end
+
+    # A worker from an older deploy would run new jobs on old code. Stop it as
+    # soon as it has nothing claimed; SIGTERM hands any just-claimed job back.
+    def stop_stale(workers)
+      workers.select { |w| w[:stale] && count_for(claimed_by_queue, w[:queue]).zero? }.each do |worker|
+        executor.stop(worker[:id], reason: "gravis worker runs an older task definition")
       end
     end
 

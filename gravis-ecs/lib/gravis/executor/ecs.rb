@@ -65,11 +65,13 @@ module Gravis
         ).task_arns
         return [] if arns.empty?
 
+        latest = latest_task_definition_arn
         client.describe_tasks(cluster: target.cluster, tasks: arns).tasks.map do |task|
           {
             id: task.task_arn,
             started_at: task.started_at || task.created_at,
-            queue: queue_from_overrides(task)
+            queue: queue_from_overrides(task),
+            stale: !latest.nil? && task.task_definition_arn != latest
           }
         end
       rescue *RESCUED_AWS_ERRORS => e
@@ -122,6 +124,20 @@ module Gravis
 
       def target
         @target ||= TaskTarget.from_hash(target_config)
+      end
+
+      # Needs ecs:DescribeTaskDefinition; without it nothing is treated as stale.
+      def latest_task_definition_arn
+        client.describe_task_definition(task_definition: target.task_definition).task_definition.task_definition_arn
+      rescue *RESCUED_AWS_ERRORS => e
+        warn_once("[gravis] can't read the latest task definition, stale-worker stops disabled: #{e.class}: #{e.message}")
+        nil
+      end
+
+      def warn_once(message)
+        return if @warned_latest_lookup
+        @warned_latest_lookup = true
+        Rails.logger.warn(message) if defined?(Rails) && Rails.logger
       end
 
       def queue_from_overrides(task)

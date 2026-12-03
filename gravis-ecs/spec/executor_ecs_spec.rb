@@ -53,9 +53,11 @@ RSpec.describe Gravis::Executor::Ecs do
     it "returns id, start time, and served queue for tasks tagged startedBy=gravis" do
       started = Time.utc(2026, 7, 6, 12, 0, 0)
       ecs.stub_responses(:list_tasks, task_arns: %w[arn:one])
+      ecs.stub_responses(:describe_task_definition, task_definition: { task_definition_arn: "arn:td:8" })
       ecs.stub_responses(:describe_tasks, tasks: [ {
         task_arn: "arn:one",
         started_at: started,
+        task_definition_arn: "arn:td:8",
         overrides: {
           container_overrides: [ {
             name: "test-app",
@@ -65,7 +67,7 @@ RSpec.describe Gravis::Executor::Ecs do
       } ])
 
       expect(executor.running).to eq(
-        [ { id: "arn:one", started_at: started, queue: "gravis-vcpu-8-mem-16" } ]
+        [ { id: "arn:one", started_at: started, queue: "gravis-vcpu-8-mem-16", stale: false } ]
       )
       expect(ecs.api_requests.first[:params]).to include(
         cluster: "test-cluster", started_by: "gravis", desired_status: "RUNNING"
@@ -77,6 +79,28 @@ RSpec.describe Gravis::Executor::Ecs do
       ecs.stub_responses(:describe_tasks, tasks: [ { task_arn: "arn:one", started_at: Time.now } ])
 
       expect(executor.running.first[:queue]).to be_nil
+    end
+
+    it "flags tasks on an older revision than the family's latest as stale" do
+      ecs.stub_responses(:list_tasks, task_arns: %w[arn:old arn:new])
+      ecs.stub_responses(:describe_tasks, tasks: [
+        { task_arn: "arn:old", started_at: Time.now, task_definition_arn: "arn:td/test-app-production-gravis-task:7" },
+        { task_arn: "arn:new", started_at: Time.now, task_definition_arn: "arn:td/test-app-production-gravis-task:8" }
+      ])
+      ecs.stub_responses(:describe_task_definition,
+        task_definition: { task_definition_arn: "arn:td/test-app-production-gravis-task:8" })
+
+      expect(executor.running.to_h { |w| [ w[:id], w[:stale] ] }).to eq("arn:old" => true, "arn:new" => false)
+      lookup = ecs.api_requests.find { |r| r[:operation_name] == :describe_task_definition }
+      expect(lookup[:params]).to eq(task_definition: "test-app-production-gravis-task")
+    end
+
+    it "treats nothing as stale when the revision lookup is denied (IAM not granted yet)" do
+      ecs.stub_responses(:list_tasks, task_arns: %w[arn:one])
+      ecs.stub_responses(:describe_tasks, tasks: [ { task_arn: "arn:one", started_at: Time.now, task_definition_arn: "arn:td:7" } ])
+      ecs.stub_responses(:describe_task_definition, "AccessDeniedException")
+
+      expect(executor.running.first[:stale]).to be(false)
     end
 
     it "skips DescribeTasks entirely when nothing is running" do
