@@ -111,6 +111,7 @@ Optional — `bin/rails generate gravis:install` writes this file with everythin
 | `AccessDeniedException` at first launch | Missing `iam:PassRole` — see [docs/infrastructure.md](docs/infrastructure.md) |
 | Machine never stops | A running job keeps it alive (on purpose). Otherwise wait out `idle_grace` |
 | Machine killed mid-job | It hit `max_lifetime`. The job retries or shows as failed in Mission Control |
+| Machines from the last deploy keep running old code | Dispatch stops them once idle, but needs `ecs:DescribeTaskDefinition` — see [docs/infrastructure.md](docs/infrastructure.md) |
 | Invalid size error at boot | The cpu/memory pair isn't valid on Fargate — see the size table |
 
 ## More

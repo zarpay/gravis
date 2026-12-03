@@ -76,7 +76,8 @@ module Gravis
       raise NotImplementedError
     end
 
-    # => [{ id:, started_at:, queue: }] for every live worker, booting included.
+    # => [{ id:, started_at:, queue:, stale: }] for every live worker, booting
+    # included. stale: true means it runs an older deploy than the one launches use.
     def running
       raise NotImplementedError
     end
